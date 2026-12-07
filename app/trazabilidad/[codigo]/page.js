@@ -17,6 +17,7 @@ import {
   Package,
   ShieldCheck,
   Sprout,
+  Truck,
   UserCheck,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
@@ -73,6 +74,7 @@ export default function TrazabilidadPublicaPage() {
 
   const [lote, setLote] = useState(null);
   const [eventos, setEventos] = useState([]);
+  const [pedido, setPedido] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [shareUrl, setShareUrl] = useState("");
@@ -113,6 +115,7 @@ export default function TrazabilidadPublicaPage() {
           if (!cancelled) {
             setLote(null);
             setEventos([]);
+            setPedido(null);
           }
           return;
         }
@@ -125,9 +128,20 @@ export default function TrazabilidadPublicaPage() {
 
         if (eventosError) throw eventosError;
 
+        // Pedido más reciente del lote con su ruta/transportista (opcional)
+        const { data: pedidoData } = await supabase
+          .from("pedidos")
+          .select("*, rutas_transporte(*)")
+          .eq("lote_id", loteData.id)
+          .not("ruta_id", "is", null)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
         if (!cancelled) {
           setLote(loteData);
           setEventos(eventosData || []);
+          setPedido(pedidoData || null);
         }
       } catch (err) {
         if (!cancelled) {
@@ -343,6 +357,48 @@ export default function TrazabilidadPublicaPage() {
                 )}
               </div>
             </section>
+
+            {/* Distribuidor / Transportista */}
+            {pedido?.rutas_transporte && (
+              <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                    <Truck className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Distribuidor / Transportista en Ruta
+                    </p>
+                    <h2 className="text-base font-bold text-slate-900">
+                      {pedido.rutas_transporte.transportista_nombre ||
+                        "Transportista por asignar"}
+                    </h2>
+                    <dl className="mt-1 space-y-0.5 text-xs text-slate-600">
+                      <div>
+                        DNI:{" "}
+                        <strong>
+                          {pedido.rutas_transporte.transportista_documento || "—"}
+                        </strong>
+                      </div>
+                      <div>
+                        Vehículo:{" "}
+                        <strong>{pedido.rutas_transporte.vehiculo || "—"}</strong>
+                      </div>
+                      <div>
+                        Origen: <strong>{pedido.rutas_transporte.origen}</strong>
+                      </div>
+                      <div>
+                        Destino:{" "}
+                        <strong>
+                          {pedido.rutas_transporte.destino ||
+                            "Mercado Mayorista de Huancayo"}
+                        </strong>
+                      </div>
+                    </dl>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Mapa del recorrido */}
             {puntosRecorrido.length > 0 && (

@@ -70,6 +70,80 @@ function formatWhatsAppPhone(telefono) {
   return digits;
 }
 
+const normalizarProducto = (s) =>
+  String(s || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Estadísticas de precio por producto: mínimo, máximo y promedio ponderado por
+ * stock (precio de equilibrio). Pondera con stock_actual; si todo el stock está
+ * agotado usa stock_inicial para no perder la referencia.
+ */
+function calcularPreciosMercado(lotes) {
+  const grupos = new Map();
+  for (const l of lotes) {
+    const clave = normalizarProducto(l.producto);
+    const precio = Number(l.precio_unitario);
+    if (!clave || !Number.isFinite(precio)) continue;
+    if (!grupos.has(clave)) {
+      grupos.set(clave, { clave, nombre: l.producto, items: [] });
+    }
+    grupos.get(clave).items.push({
+      precio,
+      stockActual: Number(l.stock_actual) || 0,
+      stockInicial: Number(l.stock_inicial) || 0,
+    });
+  }
+
+  const resultado = new Map();
+  for (const g of grupos.values()) {
+    let pesoTotal = g.items.reduce((a, i) => a + i.stockActual, 0);
+    const usarInicial = pesoTotal <= 0;
+    if (usarInicial) pesoTotal = g.items.reduce((a, i) => a + i.stockInicial, 0);
+    const sumaPonderada = g.items.reduce(
+      (a, i) => a + i.precio * (usarInicial ? i.stockInicial : i.stockActual),
+      0
+    );
+    const precios = g.items.map((i) => i.precio);
+    const promedioSimple = precios.reduce((a, p) => a + p, 0) / precios.length;
+    resultado.set(g.clave, {
+      nombre: g.nombre,
+      minimo: Math.min(...precios),
+      maximo: Math.max(...precios),
+      equilibrio: pesoTotal > 0 ? sumaPonderada / pesoTotal : promedioSimple,
+      lotes: g.items.length,
+      stock: usarInicial ? 0 : pesoTotal,
+    });
+  }
+  return resultado;
+}
+
+/** Etiqueta comparativa frente al precio de equilibrio (banda ±5%). */
+function compararConEquilibrio(precio, equilibrio) {
+  if (!(equilibrio > 0)) return null;
+  const ratio = Number(precio) / equilibrio;
+  if (ratio < 0.95) {
+    return {
+      texto: "Oferta competitiva",
+      clase: "bg-sky-50 text-sky-800 ring-sky-200",
+    };
+  }
+  if (ratio > 1.05) {
+    return {
+      texto: "Precio premium",
+      clase: "bg-purple-50 text-purple-800 ring-purple-200",
+    };
+  }
+  return {
+    texto: "En precio de equilibrio",
+    clase: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  };
+}
+
 export default function AgroconectaDashboard() {
   const [activeTab, setActiveTab] = useState("productor");
   const [originUrl, setOriginUrl] = useState("");
@@ -262,6 +336,19 @@ export default function AgroconectaDashboard() {
       supabase.removeChannel(channel);
     };
   }, [cargarDatos]);
+
+  const preciosMercado = useMemo(() => calcularPreciosMercado(lotes), [lotes]);
+  const listaPreciosMercado = useMemo(
+    () =>
+      [...preciosMercado.values()].sort((a, b) =>
+        a.nombre.localeCompare(b.nombre, "es")
+      ),
+    [preciosMercado]
+  );
+  const referenciaProductoForm = producto.trim()
+    ? preciosMercado.get(normalizarProducto(producto)) || null
+    : null;
+  const rutaSeleccionada = rutas.find((r) => r.id === rutaId) || null;
 
   const kpis = useMemo(() => {
     const lotesDisponibles = lotes.filter((l) => Number(l.stock_actual) > 0).length;
@@ -1405,6 +1492,12 @@ export default function AgroconectaDashboard() {
                       placeholder="Ej: 85.00"
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-emerald-600 focus:outline-none"
                     />
+                    {referenciaProductoForm && (
+                      <p className="mt-1.5 text-xs font-medium text-emerald-800">
+                        Precio de referencia actual en mercado:{" "}
+                        {formatSoles(referenciaProductoForm.equilibrio)} (Promedio ponderado)
+                      </p>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -1558,6 +1651,46 @@ export default function AgroconectaDashboard() {
         {/* ==================== TAB 2: MERCADO ==================== */}
         {activeTab === "mercado" && (
           <div className="space-y-6">
+            {/* Referencia de precios de mercado */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-base font-bold text-slate-900">
+                Referencia de Precios de Mercado (Equilibrio)
+              </h2>
+              <p className="mb-3 text-xs text-slate-500">
+                Por producto: mínimo, promedio ponderado por stock (precio de equilibrio) y máximo.
+              </p>
+              {listaPreciosMercado.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Aún no hay lotes para calcular precios de referencia.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                        <th className="py-2 pr-3 font-semibold">Producto</th>
+                        <th className="py-2 pr-3 font-semibold">Mínimo</th>
+                        <th className="py-2 pr-3 font-semibold text-emerald-700">Equilibrio</th>
+                        <th className="py-2 pr-3 font-semibold">Máximo</th>
+                        <th className="py-2 font-semibold">Lotes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {listaPreciosMercado.map((p) => (
+                        <tr key={p.nombre} className="border-b border-slate-100 last:border-0">
+                          <td className="py-2 pr-3 font-semibold text-slate-800">{p.nombre}</td>
+                          <td className="py-2 pr-3 text-slate-600">{formatSoles(p.minimo)}</td>
+                          <td className="py-2 pr-3 font-bold text-emerald-700">{formatSoles(p.equilibrio)}</td>
+                          <td className="py-2 pr-3 text-slate-600">{formatSoles(p.maximo)}</td>
+                          <td className="py-2 text-slate-500">{p.lotes}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
             {/* Selectores de Comprador y Ruta */}
             <section className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2">
               <div>
@@ -1601,6 +1734,38 @@ export default function AgroconectaDashboard() {
                     ))
                   )}
                 </select>
+
+                {rutaSeleccionada && (
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-slate-700">
+                    <p className="mb-1 flex items-center gap-1.5 font-bold text-emerald-900">
+                      <Truck className="h-4 w-4" />
+                      Distribuidor / Transportista asignado
+                    </p>
+                    {rutaSeleccionada.transportista_nombre ? (
+                      <ul className="space-y-0.5">
+                        <li>
+                          Nombre: <strong>{rutaSeleccionada.transportista_nombre}</strong>
+                        </li>
+                        <li>
+                          DNI: <strong>{rutaSeleccionada.transportista_documento || "—"}</strong>
+                        </li>
+                        <li>
+                          Vehículo: <strong>{rutaSeleccionada.vehiculo || "—"}</strong>
+                        </li>
+                        <li>
+                          Teléfono: <strong>{rutaSeleccionada.transportista_telefono || "—"}</strong>
+                        </li>
+                      </ul>
+                    ) : (
+                      <p className="text-slate-500">
+                        Sin transportista registrado para este corredor.
+                      </p>
+                    )}
+                    <p className="mt-1.5 font-medium text-slate-600">
+                      {rutaSeleccionada.origen} → {rutaSeleccionada.destino}
+                    </p>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1637,6 +1802,10 @@ export default function AgroconectaDashboard() {
                     cantidadSeleccionada * (Number(lote.precio_unitario) || 0);
                   const urlTrazabilidad = `${originUrl || ""}/trazabilidad/${lote.codigo_trazabilidad}`;
                   const qrVisible = qrAbiertoId === lote.id;
+                  const refPrecio = preciosMercado.get(normalizarProducto(lote.producto));
+                  const comparativa = refPrecio
+                    ? compararConEquilibrio(lote.precio_unitario, refPrecio.equilibrio)
+                    : null;
 
                   return (
                     <article
@@ -1666,6 +1835,15 @@ export default function AgroconectaDashboard() {
                             </span>
                           </div>
                         </div>
+
+                        {comparativa && (
+                          <span
+                            title={`Equilibrio: ${formatSoles(refPrecio.equilibrio)}`}
+                            className={`mb-3 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ${comparativa.clase}`}
+                          >
+                            {comparativa.texto}
+                          </span>
+                        )}
 
                         <div className="mb-3 space-y-1 text-xs text-slate-600">
                           <p className="flex items-center gap-1.5">
@@ -1868,6 +2046,18 @@ export default function AgroconectaDashboard() {
                           </h3>
                           <p className="text-xs text-slate-500">
                             {ruta.origen} → {ruta.destino}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-600">
+                            Transportista:{" "}
+                            <strong>
+                              {ruta.transportista_nombre || "Sin asignar"}
+                            </strong>
+                            {ruta.transportista_documento && (
+                              <span className="text-slate-500">
+                                {" "}
+                                · DNI {ruta.transportista_documento}
+                              </span>
+                            )}
                           </p>
                         </div>
                         <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">

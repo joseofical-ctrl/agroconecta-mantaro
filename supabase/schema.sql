@@ -69,6 +69,11 @@ ALTER TABLE lotes_productos ADD COLUMN IF NOT EXISTS longitud double precision;
 ALTER TABLE eventos_trazabilidad ADD COLUMN IF NOT EXISTS latitud double precision;
 ALTER TABLE eventos_trazabilidad ADD COLUMN IF NOT EXISTS longitud double precision;
 
+-- Datos del transportista / distribuidor responsable de cada corredor
+ALTER TABLE rutas_transporte ADD COLUMN IF NOT EXISTS transportista_nombre text;
+ALTER TABLE rutas_transporte ADD COLUMN IF NOT EXISTS transportista_documento text;
+ALTER TABLE rutas_transporte ADD COLUMN IF NOT EXISTS transportista_telefono text;
+
 -- Trigger para descontar stock del lote y sumar carga a la ruta seleccionada al insertar un pedido
 CREATE OR REPLACE FUNCTION fn_descontar_stock_pedido()
 RETURNS trigger
@@ -151,3 +156,13 @@ SELECT * FROM (
     ('Corredor Chupaca: Chupaca - Pilcomayo - Huancayo', 'Chupaca / Pilcomayo', 'Mercado Mayorista de Huancayo', 'Camion Hino Dutro 4.5T', 110, 42, 260.00)
 ) AS seed(corredor, origen, destino, vehiculo, capacidad_sacos, carga_actual_sacos, costo_flete)
 WHERE NOT EXISTS (SELECT 1 FROM rutas_transporte);
+
+-- Transportistas demo (solo completa las rutas que aun no tienen transportista)
+UPDATE rutas_transporte SET transportista_nombre = 'Hugo Quispe Marcos', transportista_documento = '20458731', transportista_telefono = '964551201'
+ WHERE transportista_nombre IS NULL AND corredor ILIKE '%Jauja%';
+UPDATE rutas_transporte SET transportista_nombre = 'Rosa Huaman Carhuamaca', transportista_documento = '41205587', transportista_telefono = '964551202'
+ WHERE transportista_nombre IS NULL AND corredor ILIKE '%Mito%';
+UPDATE rutas_transporte SET transportista_nombre = 'Elias Ccora Yauri', transportista_documento = '43187762', transportista_telefono = '964551203'
+ WHERE transportista_nombre IS NULL AND corredor ILIKE '%Sapallanga%';
+UPDATE rutas_transporte SET transportista_nombre = 'Marlene Ticse Poma', transportista_documento = '40876219', transportista_telefono = '964551204'
+ WHERE transportista_nombre IS NULL AND corredor ILIKE '%Chupaca%';
